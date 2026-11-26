@@ -33,6 +33,8 @@ DEFAULT_VOICE = "en_US-lessac-medium"
 
 # Archived but permanently downloadable Windows build of the Piper engine.
 PIPER_WIN_URL = "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip"
+# The same release's macOS builds, one per chip (tar.gz with piper + its dylibs + espeak-ng-data).
+PIPER_MAC_URL = "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_macos_{chip}.tar.gz"
 # Voice models live in the public rhasspy/piper-voices repo; the path is derivable
 # from a voice id like "en_US-amy-medium" -> en/en_US/amy/medium/<id>.onnx[.json].
 VOICES_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/main"
@@ -89,26 +91,45 @@ def _find_piper_exe() -> str | None:
     return None
 
 
+def _engine_url() -> str | None:
+    if sys.platform == "win32":
+        return PIPER_WIN_URL
+    if sys.platform == "darwin":
+        import platform
+
+        return PIPER_MAC_URL.format(chip="aarch64" if platform.machine().lower() == "arm64" else "x64")
+    return None  # other OSes drop a piper binary into bin/ themselves
+
+
 def _ensure_piper() -> str | None:
     """Return a path to the piper executable, downloading + extracting it once."""
     exe = _find_piper_exe()
     if exe:
         return exe
-    if sys.platform != "win32":
-        # Only the Windows engine is auto-installed for now; other OSes must drop a
-        # piper binary into bin/ themselves.
+    url = _engine_url()
+    if not url:
         return None
     with _INSTALL_LOCK:
         exe = _find_piper_exe()
         if exe:
             return exe
         try:
-            data = _download(PIPER_WIN_URL)
+            data = _download(url)
         except (urllib.error.URLError, OSError) as exc:
             log.warning("piper engine download failed: %s", exc)
             return None
         target = bin_dir()
         target.mkdir(parents=True, exist_ok=True)
+        if url.endswith(".tar.gz"):
+            import tarfile
+
+            try:
+                with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
+                    tf.extractall(target, filter="data")  # refuses ../ and absolute paths, keeps exec bits
+            except (tarfile.TarError, OSError) as exc:
+                log.warning("piper engine extract failed: %s", exc)
+                return None
+            return _find_piper_exe()
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as zf:
                 for info in zf.infolist():
@@ -182,8 +203,8 @@ def _synthesize(text: str, voice_id: str) -> dict[str, Any]:
         return {"ok": False, "error": "Nothing to speak"}
     exe = _ensure_piper()
     if not exe:
-        if sys.platform != "win32":
-            return {"ok": False, "error": "Auto-install is Windows-only; drop a piper binary into the bin folder."}
+        if _engine_url() is None:
+            return {"ok": False, "error": "Auto-install is Windows and macOS only; drop a piper binary into the bin folder."}
         return {"ok": False, "error": "Could not install the Piper engine (needs internet once)."}
     voice = (voice_id or "").strip() or DEFAULT_VOICE
     model = _ensure_voice(voice)
