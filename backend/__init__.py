@@ -44,7 +44,10 @@ _INSTALL_LOCK = threading.Lock()
 
 
 def _appdata() -> Path:
-    from backend.skills.store import appdata_dir
+    try:
+        from backend.plugin_api import appdata_dir
+    except ImportError:  # app older than backend.plugin_api
+        from backend.skills.store import appdata_dir
 
     return appdata_dir()
 
@@ -65,7 +68,10 @@ def voices_dir() -> Path:
 
 def _auto_download() -> bool:
     try:
-        from frontend.ui_web.plugin_host_api import prefs_plugin_get
+        try:
+            from backend.plugin_api import prefs_plugin_get
+        except ImportError:  # app older than backend.plugin_api
+            from frontend.ui_web.plugin_host_api import prefs_plugin_get
 
         prefs = prefs_plugin_get(PLUGIN_ID) or {}
         val = prefs.get("auto_download")
